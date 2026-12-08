@@ -53,7 +53,7 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-const DSLOGIC_PLUS_MODELS: &[&str] = &["DSLogic PLus"];
+const DSLOGIC_PLUS_MODELS: &[&str] = &["DSLogic PLus", "DSLogic Pro"];
 const DSLOGIC_PLUS_PRIMARY_FIRMWARES: &[&str] = &["DSLogicPlus.fw"];
 const DSLOGIC_PLUS_FIRMWARE_FALLBACKS: &[&str] = &["DSLogic.fw"];
 const DSLOGIC_PLUS_BITSTREAMS: &[&str] = &["DSLogicPlus.bin", "DSLogicPlus-pgl12.bin"];
