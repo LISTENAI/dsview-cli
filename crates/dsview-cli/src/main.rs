@@ -2424,12 +2424,12 @@ fn classify_error(error: &BringUpError) -> ErrorResponse {
         BringUpError::MissingResourceFiles { path, missing } => ErrorResponse {
             code: "resource_files_missing",
             message: format!(
-                "resource directory `{}` is missing required DSLogic Plus files: {}",
+                "resource directory `{}` is missing required device resource files: {}",
                 path.display(),
                 missing.join(", ")
             ),
             detail: Some(
-                "Check the bundled `resources/` directory next to the executable or pass `--resource-dir <PATH>` to a complete DSLogic Plus resource set."
+                "Check the bundled `resources/` directory next to the executable or pass `--resource-dir <PATH>` to a complete resource set for the target device."
                     .to_string(),
             ),
             native_error: None,
@@ -2438,7 +2438,7 @@ fn classify_error(error: &BringUpError) -> ErrorResponse {
         },
         BringUpError::UnsupportedSelection { selection_handle } => ErrorResponse {
             code: "unsupported_selection",
-            message: format!("device handle `{selection_handle}` is not a supported DSLogic Plus"),
+            message: format!("device handle `{selection_handle}` is not a supported DSLogic device"),
             detail: None,
             native_error: None,
             terminal_event: None,
@@ -2446,7 +2446,7 @@ fn classify_error(error: &BringUpError) -> ErrorResponse {
         },
         BringUpError::NoSupportedDevices => ErrorResponse {
             code: "no_supported_devices",
-            message: "no supported DSLogic Plus devices are currently available".to_string(),
+            message: "no supported DSLogic devices are currently available".to_string(),
             detail: None,
             native_error: None,
             terminal_event: None,
@@ -3169,7 +3169,7 @@ mod tests {
             error,
             ErrorResponse {
                 code: "no_supported_devices",
-                message: "no supported DSLogic Plus devices are currently available".to_string(),
+                message: "no supported DSLogic devices are currently available".to_string(),
                 detail: None,
                 native_error: None,
                 terminal_event: None,

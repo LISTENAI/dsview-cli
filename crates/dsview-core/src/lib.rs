@@ -53,10 +53,37 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-const DSLOGIC_PLUS_MODELS: &[&str] = &["DSLogic PLus"];
-const DSLOGIC_PLUS_PRIMARY_FIRMWARES: &[&str] = &["DSLogicPlus.fw"];
-const DSLOGIC_PLUS_FIRMWARE_FALLBACKS: &[&str] = &["DSLogic.fw"];
-const DSLOGIC_PLUS_BITSTREAMS: &[&str] = &["DSLogicPlus.bin", "DSLogicPlus-pgl12.bin"];
+/// Firmware and bitstream set the runtime needs for one supported model.
+///
+/// DSLogic Plus and DSLogic Pro share the same firmware protocol and the same
+/// capture runtime; they only differ in the artifacts the runtime installs and
+/// loads, so each model gets its own profile here.
+struct DeviceResourceProfile {
+    models: &'static [&'static str],
+    primary_firmwares: &'static [&'static str],
+    firmware_fallbacks: &'static [&'static str],
+    bitstreams: &'static [&'static str],
+}
+
+const DSLOGIC_PLUS_RESOURCES: DeviceResourceProfile = DeviceResourceProfile {
+    models: &["DSLogic PLus"],
+    primary_firmwares: &["DSLogicPlus.fw"],
+    firmware_fallbacks: &["DSLogic.fw"],
+    bitstreams: &["DSLogicPlus.bin", "DSLogicPlus-pgl12.bin"],
+};
+
+const DSLOGIC_PRO_RESOURCES: DeviceResourceProfile = DeviceResourceProfile {
+    models: &["DSLogic Pro"],
+    // The Pro firmware differs from the generic `DSLogic.fw` (same size, different
+    // contents), so there is no fallback here: installing the wrong image would
+    // leave the device misconfigured.
+    primary_firmwares: &["DSLogicPro.fw"],
+    firmware_fallbacks: &[],
+    bitstreams: &["DSLogicPro.bin"],
+};
+
+const DEVICE_RESOURCE_PROFILES: &[&DeviceResourceProfile] =
+    &[&DSLOGIC_PLUS_RESOURCES, &DSLOGIC_PRO_RESOURCES];
 const BUNDLED_RUNTIME_DIR: &str = "runtime";
 const BUNDLED_RESOURCE_DIR: &str = "resources";
 const BUNDLED_DECODE_RUNTIME_DIR: &str = "decode-runtime";
@@ -1976,6 +2003,7 @@ impl Discovery {
             .find(|device| device.selection_handle == selection_handle)
             .ok_or(BringUpError::UnsupportedSelection { selection_handle })?;
 
+        ensure_model_resource_file_set(self.resources.path(), &selected.name)?;
         self.runtime
             .open_device(selected.native_handle)
             .map_err(BringUpError::Runtime)?;
@@ -2780,9 +2808,9 @@ pub enum BringUpError {
         path: PathBuf,
         missing: Vec<&'static str>,
     },
-    #[error("selected device handle `{selection_handle}` is not a supported DSLogic Plus")]
+    #[error("selected device handle `{selection_handle}` is not a supported DSLogic device")]
     UnsupportedSelection { selection_handle: SelectionHandle },
-    #[error("no supported DSLogic Plus devices are currently available")]
+    #[error("no supported DSLogic devices are currently available")]
     NoSupportedDevices,
 }
 
@@ -2839,10 +2867,33 @@ pub fn classify_supported_device(device: &DeviceSummary) -> Option<SupportedDevi
 fn classify_supported_device_kind(
     device: &DeviceSummary,
 ) -> Option<(&DeviceSummary, SupportedDeviceKind)> {
-    if DSLOGIC_PLUS_MODELS.iter().any(|name| *name == device.name) {
-        Some((device, SupportedDeviceKind::DsLogicPlus))
-    } else {
-        None
+    resource_profile_for_model(&device.name).map(|_| (device, SupportedDeviceKind::DsLogicPlus))
+}
+
+/// Return the resource profile that serves `model`, if the model is supported.
+fn resource_profile_for_model(model: &str) -> Option<&'static DeviceResourceProfile> {
+    DEVICE_RESOURCE_PROFILES
+        .iter()
+        .copied()
+        .find(|profile| profile.models.iter().any(|name| *name == model))
+}
+
+impl DeviceResourceProfile {
+    fn missing_files(&self, dir: &Path) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !has_any_file(dir, self.primary_firmwares) && !has_any_file(dir, self.firmware_fallbacks)
+        {
+            missing.extend_from_slice(self.primary_firmwares);
+            missing.extend_from_slice(self.firmware_fallbacks);
+        }
+
+        for bitstream in self.bitstreams {
+            if !dir.join(bitstream).is_file() {
+                missing.push(*bitstream);
+            }
+        }
+
+        missing
     }
 }
 
@@ -3409,20 +3460,41 @@ fn ensure_resource_file_set(path: &Path) -> Result<(), BringUpError> {
         });
     }
 
-    let mut missing = Vec::new();
-    if !has_any_file(path, DSLOGIC_PLUS_PRIMARY_FIRMWARES)
-        && !has_any_file(path, DSLOGIC_PLUS_FIRMWARE_FALLBACKS)
+    // A resource directory only has to serve one supported model: somebody who
+    // owns a single device should not have to ship every model's artifacts.
+    if DEVICE_RESOURCE_PROFILES
+        .iter()
+        .any(|profile| profile.missing_files(path).is_empty())
     {
-        missing.push(DSLOGIC_PLUS_PRIMARY_FIRMWARES[0]);
-        missing.extend_from_slice(DSLOGIC_PLUS_FIRMWARE_FALLBACKS);
+        return Ok(());
     }
 
-    for required in DSLOGIC_PLUS_BITSTREAMS {
-        if !path.join(required).is_file() {
-            missing.push(*required);
+    let mut missing: Vec<&'static str> = Vec::new();
+    for profile in DEVICE_RESOURCE_PROFILES {
+        for file in profile.missing_files(path) {
+            if !missing.contains(&file) {
+                missing.push(file);
+            }
         }
     }
 
+    Err(BringUpError::MissingResourceFiles {
+        path: path.to_path_buf(),
+        missing,
+    })
+}
+
+/// Check that `dir` can serve `model`, once the scanned device model is known.
+///
+/// `ensure_resource_file_set` accepts a directory that serves any supported
+/// model, which is all that can be checked before the device scan reveals the
+/// model; this narrows the check to the model that is actually about to be
+/// opened.
+fn ensure_model_resource_file_set(path: &Path, model: &str) -> Result<(), BringUpError> {
+    let Some(profile) = resource_profile_for_model(model) else {
+        return Ok(());
+    };
+    let missing = profile.missing_files(path);
     if missing.is_empty() {
         Ok(())
     } else {
@@ -3554,6 +3626,19 @@ mod tests {
     }
 
     #[test]
+    fn classifies_dslogic_pro_as_supported() {
+        let devices = vec![DeviceSummary {
+            handle: DeviceHandle::new(3).unwrap(),
+            name: "DSLogic Pro".into(),
+        }];
+
+        let filtered = filter_supported_devices(&devices);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].kind, SupportedDeviceKind::DsLogicPlus);
+        assert_eq!(filtered[0].stable_id, "dslogic-plus");
+    }
+
+    #[test]
     fn filters_only_dslogic_plus_models() {
         let devices = vec![
             DeviceSummary {
@@ -3610,6 +3695,36 @@ mod tests {
         let error = ResourceDirectory::discover(&dir).unwrap_err();
         match error {
             BringUpError::MissingResourceFiles { missing, .. } => {
+                assert!(missing.contains(&"DSLogicPlus.bin"));
+                assert!(missing.contains(&"DSLogicPlus-pgl12.bin"));
+            }
+            other => panic!("expected missing resource files error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resource_directory_accepts_dslogic_pro_artifacts() {
+        let dir = temp_dir("resources-pro");
+        fs::write(dir.join("DSLogicPro.fw"), b"fw").unwrap();
+        fs::write(dir.join("DSLogicPro.bin"), b"bin").unwrap();
+
+        let discovered = ResourceDirectory::discover(&dir).unwrap();
+        assert_eq!(discovered.path(), dir.as_path());
+    }
+
+    #[test]
+    fn dslogic_pro_needs_its_own_firmware_and_bitstream() {
+        let dir = temp_dir("resources-pro-only");
+        fs::write(dir.join("DSLogicPro.fw"), b"fw").unwrap();
+        fs::write(dir.join("DSLogicPro.bin"), b"bin").unwrap();
+
+        // The directory is complete for the Pro ...
+        ensure_model_resource_file_set(&dir, "DSLogic Pro").unwrap();
+        // ... but not for a Plus, which must not silently reuse Pro artifacts.
+        let error = ensure_model_resource_file_set(&dir, "DSLogic PLus").unwrap_err();
+        match error {
+            BringUpError::MissingResourceFiles { missing, .. } => {
+                assert!(missing.contains(&"DSLogicPlus.fw"));
                 assert!(missing.contains(&"DSLogicPlus.bin"));
                 assert!(missing.contains(&"DSLogicPlus-pgl12.bin"));
             }
