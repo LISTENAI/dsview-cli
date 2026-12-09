@@ -67,10 +67,16 @@ set(CAPTURE_RUNTIME_SOURCES
 )
 
 if(MSVC)
+    # The libusb 1.x Windows backend reports no pollable descriptors, and the DSL
+    # driver dereferences the NULL result of libusb_get_pollfds(). This shim must
+    # stay in the capture runtime's own object files: defining the symbol locally
+    # takes precedence over the import library entry, so other libusb calls keep
+    # going to the DLL.
     list(APPEND CAPTURE_RUNTIME_SOURCES
         ${DSVIEW_NATIVE_WINDOWS_ROOT}/input_minimal.c
         ${DSVIEW_NATIVE_WINDOWS_ROOT}/output_minimal.c
         ${DSVIEW_NATIVE_WINDOWS_ROOT}/session_stubs.c
+        ${DSVIEW_NATIVE_WINDOWS_ROOT}/libusb_pollfd_shim.c
     )
 else()
     find_package(ZLIB REQUIRED)
