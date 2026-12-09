@@ -74,8 +74,11 @@ const DSLOGIC_PLUS_RESOURCES: DeviceResourceProfile = DeviceResourceProfile {
 
 const DSLOGIC_PRO_RESOURCES: DeviceResourceProfile = DeviceResourceProfile {
     models: &["DSLogic Pro"],
+    // The Pro firmware differs from the generic `DSLogic.fw` (same size, different
+    // contents), so there is no fallback here: installing the wrong image would
+    // leave the device misconfigured.
     primary_firmwares: &["DSLogicPro.fw"],
-    firmware_fallbacks: &["DSLogic.fw"],
+    firmware_fallbacks: &[],
     bitstreams: &["DSLogicPro.bin"],
 };
 
@@ -2805,9 +2808,9 @@ pub enum BringUpError {
         path: PathBuf,
         missing: Vec<&'static str>,
     },
-    #[error("selected device handle `{selection_handle}` is not a supported DSLogic Plus")]
+    #[error("selected device handle `{selection_handle}` is not a supported DSLogic device")]
     UnsupportedSelection { selection_handle: SelectionHandle },
-    #[error("no supported DSLogic Plus devices are currently available")]
+    #[error("no supported DSLogic devices are currently available")]
     NoSupportedDevices,
 }
 

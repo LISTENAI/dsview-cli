@@ -459,7 +459,7 @@ fn capture_missing_resource_files_reports_bundle_relative_guidance() {
         .assert()
         .failure()
         .stdout(predicate::str::contains("\"code\": \"resource_files_missing\""))
-        .stdout(predicate::str::contains("required DSLogic Plus files"))
+        .stdout(predicate::str::contains("required device resource files"))
         .stdout(predicate::str::contains("resources/"))
         .stderr(predicate::str::is_empty());
 }
